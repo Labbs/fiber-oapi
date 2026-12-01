@@ -17,6 +17,7 @@ func DefaultConfig() Config {
 	return Config{
 		EnableValidation:   true,
 		EnableOpenAPIDocs:  true,
+		EnableOpenAPISpec:  true,
 		OpenAPIDocsPath:    "/docs",
 		OpenAPIJSONPath:    "/openapi.json",
 		OpenAPIYamlPath:    "/openapi.yaml",
@@ -43,6 +44,7 @@ func New(app *fiber.App, config ...Config) *OApiApp {
 		// e.g. `Config{OpenAPITitle: "X", EnableOpenAPIDocs: false}` propagates the
 		// explicit `false` to the resolved config (consistency with path fields).
 		hasExplicitConfig := provided.EnableAuthorization ||
+			provided.EnableOpenAPISpec ||
 			provided.AuthService != nil ||
 			provided.SecuritySchemes != nil ||
 			provided.OpenAPIDocsPath != "" ||
@@ -64,8 +66,9 @@ func New(app *fiber.App, config ...Config) *OApiApp {
 		if hasExplicitConfig {
 			cfg.EnableValidation = provided.EnableValidation
 			cfg.EnableOpenAPIDocs = provided.EnableOpenAPIDocs
+			cfg.EnableOpenAPISpec = provided.EnableOpenAPISpec
 		}
-		// If no explicit config, keep the defaults (true, true, false)
+		// If no explicit config, keep the defaults (true, true, true, false)
 
 		// Heuristic: when only "metadata" fields (paths, info, handlers — i.e. cosmetic
 		// customization that does not signal intent about validation/docs themselves)
@@ -73,8 +76,10 @@ func New(app *fiber.App, config ...Config) *OApiApp {
 		// This avoids surprising users who only want to override the spec title/path but
 		// end up with validation silently disabled because Go zero values can't disambiguate
 		// "not set" from "set to false". To actually disable validation or docs, set at least
-		// one core signal field too (EnableAuthorization / AuthService / SecuritySchemes).
+		// one core signal field too (EnableAuthorization / EnableOpenAPISpec / AuthService /
+		// SecuritySchemes).
 		hasCoreSignal := provided.EnableAuthorization ||
+			provided.EnableOpenAPISpec ||
 			provided.AuthService != nil ||
 			provided.SecuritySchemes != nil
 
@@ -94,11 +99,20 @@ func New(app *fiber.App, config ...Config) *OApiApp {
 			provided.ProblemCodes != nil)
 
 		// Only restore defaults if ALL boolean fields are false (suggesting they weren't explicitly set)
-		allBooleansAreFalse := !provided.EnableValidation && !provided.EnableOpenAPIDocs && !provided.EnableAuthorization
+		allBooleansAreFalse := !provided.EnableValidation && !provided.EnableOpenAPIDocs &&
+			!provided.EnableOpenAPISpec && !provided.EnableAuthorization
 
 		if hasMetadataOnly && allBooleansAreFalse {
 			cfg.EnableValidation = true  // Restore — caller likely didn't mean to disable it
 			cfg.EnableOpenAPIDocs = true // Restore — caller likely didn't mean to disable it
+			cfg.EnableOpenAPISpec = true // Restore — caller likely didn't mean to disable it
+		}
+
+		// The documentation UI loads the JSON spec, so enabling the UI serves the
+		// spec too. This also keeps configs written before EnableOpenAPISpec
+		// existed (EnableOpenAPIDocs: true alone) serving the spec.
+		if cfg.EnableOpenAPIDocs {
+			cfg.EnableOpenAPISpec = true
 		}
 
 		// For EnableAuthorization: only set to true if explicitly provided
@@ -169,7 +183,10 @@ func New(app *fiber.App, config ...Config) *OApiApp {
 		config:     cfg,
 	}
 
-	// Automatically setup documentation routes if enabled
+	// Automatically setup the spec and documentation routes if enabled
+	if cfg.EnableOpenAPISpec {
+		oapi.setupSpecRoutes()
+	}
 	if cfg.EnableOpenAPIDocs {
 		oapi.setupDocsRoutes()
 	}
@@ -177,7 +194,8 @@ func New(app *fiber.App, config ...Config) *OApiApp {
 	return oapi
 }
 
-func (o *OApiApp) setupDocsRoutes() {
+// setupSpecRoutes serves the OpenAPI spec as JSON and YAML.
+func (o *OApiApp) setupSpecRoutes() {
 	// Serve OpenAPI JSON specification
 	o.f.Get(o.Config().OpenAPIJSONPath, func(c fiber.Ctx) error {
 		spec := o.GenerateOpenAPISpec()
@@ -194,7 +212,10 @@ func (o *OApiApp) setupDocsRoutes() {
 		c.Set("Content-Type", "application/yaml")
 		return c.SendString(spec)
 	})
+}
 
+// setupDocsRoutes serves the Redoc documentation UI, which loads the JSON spec.
+func (o *OApiApp) setupDocsRoutes() {
 	// Serve Redoc documentation
 	o.f.Get(o.Config().OpenAPIDocsPath, func(c fiber.Ctx) error {
 		html := generateRedocHTML(o.Config().OpenAPIJSONPath, "API Documentation")
