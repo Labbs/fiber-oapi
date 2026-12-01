@@ -65,7 +65,8 @@ type AuthErrorHandler func(c fiber.Ctx, err *AuthError) error
 // Config represents configuration for the OApi wrapper
 type Config struct {
 	EnableValidation       bool                      // Enable request validation (default: true)
-	EnableOpenAPIDocs      bool                      // Enable automatic docs setup (default: true)
+	EnableOpenAPIDocs      bool                      // Serve the documentation UI at OpenAPIDocsPath (default: true). The UI loads the JSON spec, so it is served too.
+	EnableOpenAPISpec      bool                      // Serve the OpenAPI spec at OpenAPIJSONPath and OpenAPIYamlPath (default: true). Set it with EnableOpenAPIDocs: false to serve the spec without the UI.
 	EnableAuthorization    bool                      // Enable authorization validation (default: false)
 	OpenAPIDocsPath        string                    // Path for documentation UI (default: "/docs")
 	OpenAPIJSONPath        string                    // Path for OpenAPI JSON spec (default: "/openapi.json")
