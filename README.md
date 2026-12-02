@@ -295,6 +295,23 @@ type Input struct {
 }
 ```
 
+### What the spec says about a validate tag
+
+The spec documents the rules of each field, on body fields and on path, query and header parameters alike, so that it accepts what the validator accepts. API fuzzers (Schemathesis…) check exactly that.
+
+| Rule | OpenAPI |
+|---|---|
+| `min`, `max`, `len`, `gte`, `lte`, `gt`, `lt` | `minLength`/`maxLength` on a string, `minItems`/`maxItems` on a slice, `minProperties`/`maxProperties` on a map, `minimum`/`maximum` (with `exclusiveMinimum`/`exclusiveMaximum` for `gt`/`lt`) on a number |
+| `oneof` | `enum` |
+| `email`, `url`/`uri`, `uuid*`, `ipv4`/`ip4_addr`, `ipv6`/`ip6_addr`, `hostname`, `base64` | `format` |
+| `startswith`, `endswith`, `contains`, `alpha`, `alphanum`, `numeric`, `number`, `hexadecimal` | `pattern` (an `allOf` of patterns when there are several) |
+| `a\|b` | `anyOf`, only when every branch has an equivalent |
+| `required` on a string, number or bool (not a pointer, slice or map) | `minLength: 1`, `not: {enum: [0]}`, `enum: [true]`: the zero value is rejected |
+| `omitempty` on a string, number or bool | the zero value is allowed beside the other rules (`enum` gains it, or `anyOf: [zero, rules]`) |
+| rules after `dive` | the `items` of a slice, the `additionalProperties` of a map (`keys…endkeys` are skipped) |
+
+A rule with no equivalent (`cidrv4`, `required_if`, custom validators…) is left out: the spec is then more permissive than the validator, never stricter. A pointer field is `nullable` (except a pointer to a struct, documented by `$ref`). The request body is `required` only when one of its fields is `required`: an absent body otherwise binds as an empty one. A route whose path, query or header parameter is not a string documents the 400 of a value of the wrong type.
+
 ## Responses written by the handler (binary, streams, SSE)
 
 A handler normally returns a value that the library encodes as JSON. When the
