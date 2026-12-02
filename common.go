@@ -403,7 +403,7 @@ func extractParametersFromStruct(inputType reflect.Type) []map[string]interface{
 				"in":          "path",
 				"required":    true,
 				"description": getFieldDescription(field, "Path parameter"),
-				"schema":      getSchemaForType(field.Type),
+				"schema":      paramSchema(field),
 			}
 			parameters = append(parameters, param)
 		}
@@ -417,7 +417,7 @@ func extractParametersFromStruct(inputType reflect.Type) []map[string]interface{
 				"in":          "query",
 				"required":    required,
 				"description": getFieldDescription(field, "Query parameter"),
-				"schema":      getSchemaForType(field.Type),
+				"schema":      paramSchema(field),
 			}
 			parameters = append(parameters, param)
 		}
@@ -437,7 +437,7 @@ func extractParametersFromStruct(inputType reflect.Type) []map[string]interface{
 				"in":          "header",
 				"required":    required,
 				"description": getFieldDescription(field, "Header parameter"),
-				"schema":      getSchemaForType(field.Type),
+				"schema":      paramSchema(field),
 			}
 			parameters = append(parameters, param)
 		}
@@ -489,17 +489,25 @@ func isQueryFieldRequired(field reflect.StructField) bool {
 
 	// If it's a pointer type, it's optional by default (unless explicitly required)
 	if isPointerField(field) {
-		return strings.Contains(validateTag, "required")
+		return hasTopLevelRule(validateTag, "required")
 	}
 
 	// For non-pointer types in query parameters:
 	// - If has omitempty, it's optional
-	if strings.Contains(validateTag, "omitempty") {
+	if hasTopLevelRule(validateTag, "omitempty") {
 		return false
 	}
 
 	// Check for explicit required validation
-	return strings.Contains(validateTag, "required")
+	return hasTopLevelRule(validateTag, "required")
+}
+
+// paramSchema returns the schema of a path, query or header parameter, with
+// the constraints of its validate tag.
+func paramSchema(field reflect.StructField) map[string]interface{} {
+	schema := getSchemaForType(field.Type)
+	applyValidateTag(schema, field.Tag.Get("validate"), field.Type)
+	return schema
 }
 
 // getSchemaForType returns OpenAPI schema for a Go type

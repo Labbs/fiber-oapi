@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -413,7 +412,7 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 					mediaType = fiber.MIMEOctetStream
 				}
 				enhancedOptions["requestBody"] = map[string]interface{}{
-					"required": true,
+					"required": bodyRequired(op.InputType),
 					"content": map[string]interface{}{
 						mediaType: map[string]interface{}{
 							"schema": map[string]interface{}{"type": "string", "format": "binary"},
@@ -439,7 +438,7 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 					mediaType = fiber.MIMEApplicationJSON
 				}
 				enhancedOptions["requestBody"] = map[string]interface{}{
-					"required": true,
+					"required": bodyRequired(op.InputType),
 					"content": map[string]interface{}{
 						mediaType: map[string]interface{}{
 							"schema": schemaRef,
@@ -610,8 +609,17 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 			// bodies whose fields have the wrong JSON type — the example uses the
 			// type-mismatch form because it's the most common in practice and the
 			// most useful to show clients.
-			if op.Method == "POST" || op.Method == "PUT" || op.Method == "PATCH" {
-				addErrorResponse(responses, "400", defaultErrResponse("Invalid request body (malformed JSON or wrong field type)", errorCategory{
+			// A path, query or header parameter that is not a string fails to
+			// bind on a value of the wrong type, with the same 400.
+			hasBody := op.Method == "POST" || op.Method == "PUT" || op.Method == "PATCH"
+			if hasBody || hasTypedParams(op.InputType) {
+				description := "Invalid request body (malformed JSON or wrong field type)"
+				if !hasBody {
+					description = "Invalid parameter (wrong type)"
+				} else if hasTypedParams(op.InputType) {
+					description = "Invalid request body or parameter (malformed JSON or wrong type)"
+				}
+				addErrorResponse(responses, "400", defaultErrResponse(description, errorCategory{
 					Code:    400,
 					Type:    errTypeTypeMismatch,
 					Message: fmt.Sprintf(typeMismatchMsgFmt, "age", "int", "string"),
@@ -1034,12 +1042,17 @@ func generateSchema(t reflect.Type) map[string]interface{} {
 			// Generate field schema
 			fieldSchema := generateFieldSchema(field.Type)
 
+			// A pointer decodes JSON null as nil. A $ref takes no sibling
+			// keyword in OpenAPI 3.0, so a pointer to a struct is left as is.
+			if field.Type.Kind() == reflect.Ptr && fieldSchema["$ref"] == nil {
+				fieldSchema["nullable"] = true
+			}
+
 			// Add validation info from tags
 			if validateTag := field.Tag.Get("validate"); validateTag != "" {
-				addValidationToSchema(fieldSchema, validateTag)
+				applyValidateTag(fieldSchema, validateTag, field.Type)
 
-				// Check if field is required
-				if strings.Contains(validateTag, "required") {
+				if hasTopLevelRule(validateTag, "required") {
 					required = append(required, fieldName)
 				}
 			}
@@ -1189,55 +1202,6 @@ func generateFieldSchema(t reflect.Type) map[string]interface{} {
 	}
 
 	return schema
-}
-
-// addValidationToSchema adds validation constraints to schema based on validate tags
-func addValidationToSchema(schema map[string]interface{}, validateTag string) {
-	rules := strings.Split(validateTag, ",")
-
-	for _, rule := range rules {
-		rule = strings.TrimSpace(rule)
-
-		if rule == "required" {
-			// Required is handled at the object level
-			continue
-		} else if strings.HasPrefix(rule, "min=") {
-			if val := strings.TrimPrefix(rule, "min="); val != "" {
-				if schema["type"] == "string" {
-					schema["minLength"] = parseIntOrZero(val)
-				} else if schema["type"] == "integer" || schema["type"] == "number" {
-					schema["minimum"] = parseIntOrZero(val)
-				}
-			}
-		} else if strings.HasPrefix(rule, "max=") {
-			if val := strings.TrimPrefix(rule, "max="); val != "" {
-				if schema["type"] == "string" {
-					schema["maxLength"] = parseIntOrZero(val)
-				} else if schema["type"] == "integer" || schema["type"] == "number" {
-					schema["maximum"] = parseIntOrZero(val)
-				}
-			}
-		} else if rule == "email" {
-			schema["format"] = "email"
-		} else if rule == "uuid4" {
-			schema["format"] = "uuid"
-		} else if rule == "url" {
-			schema["format"] = "uri"
-		} else if strings.HasPrefix(rule, "oneof=") {
-			if val := strings.TrimPrefix(rule, "oneof="); val != "" {
-				values := strings.Split(val, " ")
-				schema["enum"] = values
-			}
-		}
-	}
-}
-
-// parseIntOrZero parses a string to int, returns 0 if parsing fails
-func parseIntOrZero(s string) int {
-	if val, err := strconv.Atoi(s); err == nil {
-		return val
-	}
-	return 0
 }
 
 // isEmptyStruct checks if a type represents an empty struct
