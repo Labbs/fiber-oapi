@@ -304,13 +304,25 @@ The spec documents the rules of each field, on body fields and on path, query an
 | `min`, `max`, `len`, `gte`, `lte`, `gt`, `lt` | `minLength`/`maxLength` on a string, `minItems`/`maxItems` on a slice, `minProperties`/`maxProperties` on a map, `minimum`/`maximum` (with `exclusiveMinimum`/`exclusiveMaximum` for `gt`/`lt`) on a number |
 | `oneof` | `enum` |
 | `email`, `url`/`uri`, `uuid*`, `ipv4`/`ip4_addr`, `ipv6`/`ip6_addr`, `hostname`, `base64` | `format` |
-| `startswith`, `endswith`, `contains`, `alpha`, `alphanum`, `numeric`, `number`, `hexadecimal` | `pattern` (an `allOf` of patterns when there are several) |
+| `startswith`, `endswith`, `contains`, `alpha`, `alphanum`, `numeric`, `number`, `hexadecimal`, `cidrv4` | `pattern` (an `allOf` of patterns when there are several) |
 | `a\|b` | `anyOf`, only when every branch has an equivalent |
 | `required` on a string, number or bool (not a pointer, slice or map) | `minLength: 1`, `not: {enum: [0]}`, `enum: [true]`: the zero value is rejected |
 | `omitempty` on a string, number or bool | the zero value is allowed beside the other rules (`enum` gains it, or `anyOf: [zero, rules]`) |
 | rules after `dive` | the `items` of a slice, the `additionalProperties` of a map (`keys…endkeys` are skipped) |
 
-A rule with no equivalent (`cidrv4`, `required_if`, custom validators…) is left out: the spec is then more permissive than the validator, never stricter. A pointer field is `nullable` (except a pointer to a struct, documented by `$ref`). The request body is `required` only when one of its fields is `required`: an absent body otherwise binds as an empty one. A route whose path, query or header parameter is not a string documents the 400 of a value of the wrong type.
+A rule with no equivalent (`required_if`, custom validators…) is left out: the spec is then more permissive than the validator, never stricter. A pointer field is `nullable`, unless it is `required` (or a pointer to a struct, documented by `$ref`). The request body is `required` only when one of its fields is `required`: an absent body otherwise binds as an empty one. A route whose path, query or header parameter is not a string documents the 400 of a value of the wrong type.
+
+`RegisterPattern` adds a rule of your own, checked at runtime and documented as a `pattern`. Call it before registering the routes:
+
+```go
+if err := fiberoapi.RegisterPattern("workspace_id", `^ws-[0-9a-f]{8}$`); err != nil {
+    return err
+}
+
+type GetWorkspaceInput struct {
+    ID string `uri:"workspaceId" validate:"required,workspace_id"`
+}
+```
 
 ## Responses written by the handler (binary, streams, SSE)
 

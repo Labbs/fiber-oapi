@@ -1,11 +1,14 @@
 package fiberoapi
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/go-playground/validator/v10"
 )
 
 // This file turns the validate tag of a field into the matching OpenAPI
@@ -260,6 +263,30 @@ var validatorPatterns = map[string]string{
 	"numeric":     "^[-+]?[0-9]+(?:\\.[0-9]+)?$",
 	"number":      "^[0-9]+$",
 	"hexadecimal": "^(0[xX])?[0-9a-fA-F]+$",
+	// The validator also wants the host bits to be zero, which no reasonable
+	// pattern expresses.
+	"cidrv4": `^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/0*(3[0-2]|[12]?[0-9])$`,
+}
+
+// RegisterPattern adds a validate rule called name, which accepts the strings
+// that match the regular expression expr, and documents it in the spec as the
+// pattern of the field. Anchor expr with ^ and $ to match the whole string, and
+// keep to the syntax Go and JavaScript share.
+//
+// Call it before registering the routes: it is not safe for concurrent use.
+func RegisterPattern(name, expr string) error {
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return fmt.Errorf("pattern of the rule %q: %w", name, err)
+	}
+	err = validate.RegisterValidation(name, func(fl validator.FieldLevel) bool {
+		return fl.Field().Kind() == reflect.String && re.MatchString(fl.Field().String())
+	})
+	if err != nil {
+		return fmt.Errorf("register the rule %q: %w", name, err)
+	}
+	validatorPatterns[name] = expr
+	return nil
 }
 
 // validatorFormats are the validator rules that match an OpenAPI format.

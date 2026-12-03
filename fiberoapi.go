@@ -1042,9 +1042,11 @@ func generateSchema(t reflect.Type) map[string]interface{} {
 			// Generate field schema
 			fieldSchema := generateFieldSchema(field.Type)
 
-			// A pointer decodes JSON null as nil. A $ref takes no sibling
-			// keyword in OpenAPI 3.0, so a pointer to a struct is left as is.
-			if field.Type.Kind() == reflect.Ptr && fieldSchema["$ref"] == nil {
+			// A pointer decodes JSON null as nil, which required rejects. A $ref
+			// takes no sibling keyword in OpenAPI 3.0, so a pointer to a struct
+			// is left as is.
+			if field.Type.Kind() == reflect.Ptr && fieldSchema["$ref"] == nil &&
+				!hasTopLevelRule(field.Tag.Get("validate"), "required") {
 				fieldSchema["nullable"] = true
 			}
 
