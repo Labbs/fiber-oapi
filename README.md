@@ -310,7 +310,7 @@ The spec documents the rules of each field, on body fields and on path, query an
 | `omitempty` on a string, number or bool | the zero value is allowed beside the other rules (`enum` gains it, or `anyOf: [zero, rules]`) |
 | rules after `dive` | the `items` of a slice, the `additionalProperties` of a map (`keys…endkeys` are skipped) |
 
-A rule with no equivalent (`required_if`, custom validators…) is left out: the spec is then more permissive than the validator, never stricter. A pointer field is `nullable`, unless it is `required` (or a pointer to a struct, documented by `$ref`). The request body is `required` only when one of its fields is `required`: an absent body otherwise binds as an empty one. A route whose path, query or header parameter is not a string documents the 400 of a value of the wrong type.
+A rule with no equivalent (`required_if`, custom validators…) is left out: the spec is then more permissive than the validator, never stricter. A field of a request is `nullable` when the validator accepts its zero value, which is what JSON `null` decodes to. In a type that responses use too, only pointers are `nullable`, unless they are `required` or point to a struct (documented by `$ref`). A request body that is `null` as a whole is refused with a 400, like any other value of the wrong type. The request body is `required` only when one of its fields is `required`: an absent body otherwise binds as an empty one. A route whose path, query or header parameter is not a string documents the 400 of a value of the wrong type.
 
 `RegisterPattern` adds a rule of your own, checked at runtime and documented as a `pattern`. Call it before registering the routes:
 

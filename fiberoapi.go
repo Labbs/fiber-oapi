@@ -305,8 +305,9 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 	}
 
 	// Second pass: generate all schemas
+	requestOnly := o.requestOnlyTypes()
 	for typeName, typeInfo := range allTypes {
-		schemas[typeName] = generateSchema(typeInfo)
+		schemas[typeName] = buildSchema(typeInfo, requestOnly[typeName])
 	}
 
 	// Always expose the default error envelope shape so every route can $ref it.
@@ -677,6 +678,37 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 	return spec
 }
 
+// requestOnlyTypes returns the names of the types that requests use and
+// responses do not. A type used by both has a single schema, which must not
+// tell clients that a response may hold null where it never does.
+func (o *OApiApp) requestOnlyTypes() map[string]bool {
+	requests, responses := map[string]reflect.Type{}, map[string]reflect.Type{}
+	for _, op := range o.operations {
+		if op.Options.Hidden {
+			continue
+		}
+		collectAllTypes(op.InputType, requests)
+		if !op.responder {
+			collectAllTypes(op.OutputType, responses)
+		}
+		collectAllTypes(op.ErrorType, responses)
+		for _, errInst := range op.Options.Errors {
+			collectAllTypes(reflect.TypeOf(errInst), responses)
+		}
+	}
+	for _, shape := range []any{o.config.DefaultErrorShape, o.config.ValidationErrorShape, ErrorEnvelope{}, Problem{}} {
+		collectAllTypes(reflect.TypeOf(shape), responses)
+	}
+
+	only := make(map[string]bool, len(requests))
+	for name := range requests {
+		if _, shared := responses[name]; !shared {
+			only[name] = true
+		}
+	}
+	return only
+}
+
 // isProtected reports whether the route authenticates its requests, and can
 // therefore answer 401.
 func (o *OApiApp) isProtected(op OpenAPIOperation) bool {
@@ -979,6 +1011,12 @@ func shouldInlineOperationSchema(t reflect.Type) bool {
 
 // generateSchema generates an OpenAPI schema from a Go type
 func generateSchema(t reflect.Type) map[string]interface{} {
+	return buildSchema(t, false)
+}
+
+// buildSchema is generateSchema. With requestOnly set, the fields of a struct
+// are nullable when a request may set them to null.
+func buildSchema(t reflect.Type, requestOnly bool) map[string]interface{} {
 	if t == nil {
 		return map[string]interface{}{
 			"type": "object",
@@ -1057,6 +1095,10 @@ func generateSchema(t reflect.Type) map[string]interface{} {
 				if hasTopLevelRule(validateTag, "required") {
 					required = append(required, fieldName)
 				}
+			}
+
+			if requestOnly {
+				setNullable(fieldSchema, acceptsNull(field))
 			}
 
 			properties[fieldName] = fieldSchema
