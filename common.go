@@ -2,6 +2,7 @@ package fiberoapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -89,6 +90,13 @@ func parseInput[TInput any](app *OApiApp, c fiber.Ctx, path string, options *Ope
 					return input, err
 				}
 			}
+			// The decoder takes null for an empty object, which the spec does
+			// not: it is refused like any other value of the wrong type.
+			if isJSONNull(c.Body(), contentType) {
+				if t := reflect.TypeFor[TInput](); t.Kind() != reflect.Interface {
+					return input, wrapJSONTypeError(&json.UnmarshalTypeError{Value: "null", Type: dereferenceType(t)})
+				}
+			}
 		}
 		// The decoder may have filled a path, query or header field from a
 		// body key with the same name. Binding below only overwrites the
@@ -134,6 +142,11 @@ func parseInput[TInput any](app *OApiApp, c fiber.Ctx, path string, options *Ope
 	}
 
 	return input, nil
+}
+
+// isJSONNull reports whether a request body is the JSON value null.
+func isJSONNull(body []byte, contentType string) bool {
+	return strings.Contains(strings.ToLower(contentType), "json") && string(bytes.TrimSpace(body)) == "null"
 }
 
 // securityDisabled reports whether the route opted out of authentication

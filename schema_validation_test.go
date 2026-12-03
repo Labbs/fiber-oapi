@@ -148,7 +148,8 @@ func TestSpecValidation_BodyFields(t *testing.T) {
 	assert.Equal(t, true, count["exclusiveMaximum"])
 
 	assert.Equal(t, true, svPath(t, props, "limit", "nullable"), "a pointer decodes null")
-	assert.NotContains(t, props["filters"], "nullable", "a $ref takes no sibling")
+	assert.Equal(t, true, svPath(t, props, "filters", "nullable"), "a pointer to a struct too")
+	assert.NotContains(t, props["filters"], "$ref", "a $ref takes no sibling")
 }
 
 func TestSpecValidation_Dive(t *testing.T) {
