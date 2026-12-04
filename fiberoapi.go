@@ -305,9 +305,9 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 	}
 
 	// Second pass: generate all schemas
-	requestOnly := o.requestOnlyTypes()
+	nullRules := o.nullRules()
 	for typeName, typeInfo := range allTypes {
-		schemas[typeName] = buildSchema(typeInfo, requestOnly[typeName])
+		schemas[typeName] = buildSchema(typeInfo, nullRules[typeName])
 	}
 
 	// Always expose the default error envelope shape so every route can $ref it.
@@ -678,10 +678,21 @@ func (o *OApiApp) GenerateOpenAPISpec() map[string]interface{} {
 	return spec
 }
 
-// requestOnlyTypes returns the names of the types that requests use and
-// responses do not. A type used by both has a single schema, which must not
-// tell clients that a response may hold null where it never does.
-func (o *OApiApp) requestOnlyTypes() map[string]bool {
+// nullRule says which pointer fields of a type are nullable in the spec.
+type nullRule int
+
+const (
+	// nullPointers is for a type of responses: a nil pointer is sent as null.
+	nullPointers nullRule = iota
+	// nullNever is for a type of requests, where null is refused.
+	nullNever
+	// nullSent is for a type of both, which has a single schema: only the
+	// fields that a response may really send as null, those without omitempty.
+	nullSent
+)
+
+// nullRules returns the rule of each type that requests use, by name.
+func (o *OApiApp) nullRules() map[string]nullRule {
 	requests, responses := map[string]reflect.Type{}, map[string]reflect.Type{}
 	for _, op := range o.operations {
 		if op.Options.Hidden {
@@ -700,13 +711,14 @@ func (o *OApiApp) requestOnlyTypes() map[string]bool {
 		collectAllTypes(reflect.TypeOf(shape), responses)
 	}
 
-	only := make(map[string]bool, len(requests))
+	rules := make(map[string]nullRule, len(requests))
 	for name := range requests {
-		if _, shared := responses[name]; !shared {
-			only[name] = true
+		rules[name] = nullNever
+		if _, shared := responses[name]; shared {
+			rules[name] = nullSent
 		}
 	}
-	return only
+	return rules
 }
 
 // isProtected reports whether the route authenticates its requests, and can
@@ -1011,12 +1023,17 @@ func shouldInlineOperationSchema(t reflect.Type) bool {
 
 // generateSchema generates an OpenAPI schema from a Go type
 func generateSchema(t reflect.Type) map[string]interface{} {
-	return buildSchema(t, false)
+	return buildSchema(t, nullPointers)
 }
 
-// buildSchema is generateSchema. With requestOnly set, the fields of a struct
-// are nullable when a request may set them to null.
-func buildSchema(t reflect.Type, requestOnly bool) map[string]interface{} {
+// omittedWhenNil reports whether a json tag leaves a nil pointer out.
+func omittedWhenNil(jsonTag string) bool {
+	_, options, _ := strings.Cut(jsonTag, ",")
+	return strings.Contains(options, "omitempty") || strings.Contains(options, "omitzero")
+}
+
+// buildSchema is generateSchema, with the rule of the nullable fields of t.
+func buildSchema(t reflect.Type, nulls nullRule) map[string]interface{} {
 	if t == nil {
 		return map[string]interface{}{
 			"type": "object",
@@ -1097,8 +1114,8 @@ func buildSchema(t reflect.Type, requestOnly bool) map[string]interface{} {
 				}
 			}
 
-			if requestOnly {
-				setNullable(fieldSchema, acceptsNull(field))
+			if nulls == nullNever || nulls == nullSent && omittedWhenNil(jsonTag) {
+				delete(fieldSchema, "nullable")
 			}
 
 			properties[fieldName] = fieldSchema
