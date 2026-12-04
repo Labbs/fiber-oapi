@@ -6,42 +6,52 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type nullFilters struct {
-	IDs []string `json:"ids" validate:"max=5,dive,min=2"`
+type nullEmbedded struct {
+	Embedded []string `json:"embedded"`
 }
 
-type nullStrict struct {
-	Name string `json:"name" validate:"required"`
-}
-
-type nullShared struct {
+type nullTag struct {
+	Key    string   `json:"key"`
 	Values []string `json:"values"`
 }
 
+type nullShared struct {
+	Omitted *string `json:"omitted,omitempty"`
+	Sent    *string `json:"sent"`
+}
+
 type nullInput struct {
-	Filters  *nullFilters      `json:"filters"`
-	Inline   nullFilters       `json:"inline"`
-	Strict   nullStrict        `json:"strict" validate:"omitempty"`
-	List     []string          `json:"list"`
-	Labels   map[string]string `json:"labels"`
-	Limit    int               `json:"limit" validate:"min=0"`
-	Page     int               `json:"page" validate:"min=1"`
-	Short    []string          `json:"short" validate:"min=1"`
-	Pointer  *string           `json:"pointer" validate:"min=1"`
-	Optional *string           `json:"optional" validate:"omitempty,min=1"`
-	Needed   *string           `json:"needed" validate:"required"`
-	Other    *string           `json:"other" validate:"required_without=List"`
-	Shared   *nullShared       `json:"shared"`
+	nullEmbedded
+	Name     string              `json:"name"`
+	Pointer  *string             `json:"pointer,omitempty" validate:"omitempty,min=1"`
+	Names    []string            `json:"names"`
+	Pointers []*string           `json:"pointers"`
+	Tags     []nullTag           `json:"tags"`
+	Filters  *nullTag            `json:"filters"`
+	Matrix   [][]int             `json:"matrix"`
+	Labels   map[string]string   `json:"labels"`
+	Groups   map[string][]string `json:"groups"`
+	Date     time.Time           `json:"date"`
+	Untagged string
+	Shared   *nullShared     `json:"shared"`
+	Free     any             `json:"free"`
+	FreeList []any           `json:"free_list"`
+	FreeMap  map[string]any  `json:"free_map"`
+	Raw      json.RawMessage `json:"raw"`
+	Hidden   string          `json:"-"`
+	Page     int             `query:"page"`
 }
 
 type nullOutput struct {
-	Shared nullShared `json:"shared"`
+	Shared  nullShared `json:"shared"`
+	Pointer *string    `json:"pointer,omitempty"`
 }
 
 func nullApp() (*fiber.App, *OApiApp) {
@@ -50,8 +60,8 @@ func nullApp() (*fiber.App, *OApiApp) {
 	Post(oapi, "/null", func(fiber.Ctx, nullInput) (nullOutput, struct{}) {
 		return nullOutput{}, struct{}{}
 	}, OpenAPIOptions{})
-	Post(oapi, "/filters", func(fiber.Ctx, nullFilters) (nullOutput, struct{}) {
-		return nullOutput{}, struct{}{}
+	Post(oapi, "/list", func(fiber.Ctx, []string) (struct{}, struct{}) {
+		return struct{}{}, struct{}{}
 	}, OpenAPIOptions{})
 	return app, oapi
 }
@@ -67,52 +77,56 @@ func postNull(t *testing.T, app *fiber.App, path, body string) (int, string) {
 	return resp.StatusCode, string(raw)
 }
 
-func TestNullBodyIsRefused(t *testing.T) {
+func TestNullIsRefused(t *testing.T) {
 	app, _ := nullApp()
 
-	for _, body := range []string{"null", " null\n"} {
-		status, raw := postNull(t, app, "/filters", body)
-		assert.Equal(t, 400, status, body)
-		assert.Contains(t, raw, "but got null")
+	for _, body := range []string{
+		`null`, " null\n",
+		`{"name":null}`, `{"NAME":null}`, `{"pointer":null}`, `{"date":null}`, `{"Untagged":null}`,
+		`{"names":null}`, `{"names":["a",null]}`, `{"pointers":[null]}`, `{"embedded":[null]}`,
+		`{"tags":[null]}`, `{"tags":[{"key":null}]}`,
+		`{"filters":null}`, `{"filters":{"values":[null]}}`,
+		`{"matrix":[null]}`, `{"matrix":[[1],[null]]}`,
+		`{"labels":null}`, `{"labels":{"a":null}}`, `{"groups":{"a":[null]}}`,
+	} {
+		status, raw := postNull(t, app, "/null", body)
+		assert.Equal(t, 400, status, "%s: %s", body, raw)
+		assert.Contains(t, raw, "but got null", body)
 	}
-	for _, body := range []string{"{}", "", `{"ids":null}`} {
-		status, raw := postNull(t, app, "/filters", body)
-		assert.Equal(t, 200, status, "%q: %s", body, raw)
+	status, _ := postNull(t, app, "/list", `[null]`)
+	assert.Equal(t, 400, status)
+
+	_, raw := postNull(t, app, "/null", `{"filters":{"values":[null]}}`)
+	assert.Contains(t, raw, "invalid type for field 'values'")
+}
+
+func TestNullIsAllowedWhereNoTypeIsDeclared(t *testing.T) {
+	app, _ := nullApp()
+
+	for _, body := range []string{
+		``, `{}`, `{"name":"null"}`,
+		`{"free":null}`, `{"free":{"a":[null]}}`, `{"free_list":[null]}`, `{"free_map":{"a":null}}`,
+		`{"raw":null}`, `{"raw":[null]}`,
+		`{"unknown":null,"Hidden":null,"Page":null}`,
+	} {
+		status, raw := postNull(t, app, "/null", body)
+		assert.Equal(t, 200, status, "%s: %s", body, raw)
 	}
 }
 
-// The spec says a field is nullable exactly when the runtime accepts null.
-func TestNullableFieldsMatchRuntime(t *testing.T) {
-	app, oapi := nullApp()
-	schemas := oapi.GenerateOpenAPISpec()["components"].(map[string]any)["schemas"].(map[string]any)
-	properties := schemas["nullInput"].(map[string]any)["properties"].(map[string]any)
-
-	valid := map[string]any{
-		"strict": map[string]any{"name": "n"}, "page": 1, "short": []string{"a"},
-		"pointer": "p", "needed": "n", "other": "o", "list": []string{"a"},
-	}
-	for name, schema := range properties {
-		body := map[string]any{}
-		for k, v := range valid {
-			body[k] = v
-		}
-		body[name] = nil
-		raw, err := json.Marshal(body)
-		require.NoError(t, err)
-		status, resp := postNull(t, app, "/null", string(raw))
-		assert.Equal(t, status == 200, schema.(map[string]any)["nullable"] == true, "%s: %d %s", name, status, resp)
-	}
-
-	assert.Equal(t, map[string]any{
-		"allOf":    []any{map[string]any{"$ref": "#/components/schemas/nullFilters"}},
-		"nullable": true,
-	}, properties["filters"])
-}
-
-// A type that responses use too keeps its lists non-nullable.
-func TestNullableSharedType(t *testing.T) {
+func TestNullableSpec(t *testing.T) {
 	_, oapi := nullApp()
 	schemas := oapi.GenerateOpenAPISpec()["components"].(map[string]any)["schemas"].(map[string]any)
-	values := schemas["nullShared"].(map[string]any)["properties"].(map[string]any)["values"].(map[string]any)
-	assert.NotContains(t, values, "nullable")
+	properties := func(name string) map[string]any {
+		return schemas[name].(map[string]any)["properties"].(map[string]any)
+	}
+
+	for name, schema := range properties("nullInput") {
+		assert.NotContains(t, schema, "nullable", name)
+	}
+	// A type that responses use too: a nil pointer is sent as null without omitempty.
+	assert.NotContains(t, properties("nullShared")["omitted"], "nullable")
+	assert.Contains(t, properties("nullShared")["sent"], "nullable")
+	// A type of responses does not change.
+	assert.Contains(t, properties("nullOutput")["pointer"], "nullable")
 }

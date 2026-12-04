@@ -1,12 +1,10 @@
 package fiberoapi
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -201,56 +199,6 @@ func applyLevel(schema map[string]interface{}, rules []string, t reflect.Type) {
 	for k, v := range c {
 		schema[k] = v
 	}
-}
-
-// acceptsNull reports whether a request may set field to null. The JSON decoder
-// leaves the field at its zero value, so null is accepted when the validate tag
-// accepts that value. Rules that depend on other fields are ignored: they may
-// accept it.
-func acceptsNull(field reflect.StructField) bool {
-	t := field.Type
-	if t.Kind() != reflect.Ptr && !isTimeType(t) && reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
-		return false // the type decides what null means
-	}
-
-	var rules []string
-	for _, r := range topLevelRules(field.Tag.Get("validate")) {
-		name, _, _ := strings.Cut(r, "=")
-		if strings.HasPrefix(name, "required_") || strings.HasPrefix(name, "excluded_") ||
-			name == "skip_unless" || strings.HasSuffix(name, "field") {
-			continue
-		}
-		rules = append(rules, r)
-	}
-	// omitempty skips the zero value, the fields of a struct included.
-	if slices.Contains(rules, "omitempty") || slices.Contains(rules, "omitzero") {
-		return true
-	}
-	zero := reflect.Zero(t).Interface()
-	if len(rules) > 0 && validate.Var(zero, strings.Join(rules, ",")) != nil {
-		return false
-	}
-	// null leaves a struct as {} does: its own fields are validated.
-	return t.Kind() != reflect.Struct || isTimeType(t) || validate.Struct(zero) == nil
-}
-
-var jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
-
-// setNullable makes schema accept null, or not. A $ref takes no sibling keyword
-// in OpenAPI 3.0, so it moves to an allOf. A schema without a type accepts any
-// value, null included.
-func setNullable(schema map[string]interface{}, nullable bool) {
-	if !nullable {
-		delete(schema, "nullable")
-		return
-	}
-	if ref := schema["$ref"]; ref != nil {
-		delete(schema, "$ref")
-		appendAllOf(schema, map[string]interface{}{"$ref": ref})
-	} else if schema["type"] == nil {
-		return
-	}
-	schema["nullable"] = true
 }
 
 // zeroSatisfies reports whether the zero value of typ is known to meet the

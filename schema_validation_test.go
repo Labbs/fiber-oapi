@@ -136,7 +136,7 @@ func TestSpecValidation_BodyFields(t *testing.T) {
 
 	// A pointer skips its rules only when nil: 0 is checked by gte=0.
 	ttl := props["ttl"].(map[string]any)
-	assert.Equal(t, true, ttl["nullable"])
+	assert.NotContains(t, ttl, "nullable", "a request refuses null")
 	assert.EqualValues(t, 0, ttl["minimum"])
 	assert.EqualValues(t, 100, ttl["maximum"])
 	assert.Nil(t, ttl["allOf"])
@@ -147,9 +147,8 @@ func TestSpecValidation_BodyFields(t *testing.T) {
 	assert.EqualValues(t, 10, count["maximum"])
 	assert.Equal(t, true, count["exclusiveMaximum"])
 
-	assert.Equal(t, true, svPath(t, props, "limit", "nullable"), "a pointer decodes null")
-	assert.Equal(t, true, svPath(t, props, "filters", "nullable"), "a pointer to a struct too")
-	assert.NotContains(t, props["filters"], "$ref", "a $ref takes no sibling")
+	assert.NotContains(t, props["limit"], "nullable")
+	assert.NotContains(t, props["filters"], "nullable")
 }
 
 func TestSpecValidation_Dive(t *testing.T) {
