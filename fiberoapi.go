@@ -1182,7 +1182,7 @@ func buildSchema(t reflect.Type, nulls nullRule) map[string]interface{} {
 		schema["description"] = fmt.Sprintf("Unknown type: %s", t.Kind().String())
 	}
 
-	return schema
+	return customizeSchema(t, schema)
 }
 
 // generateFieldSchema generates schema for a struct field

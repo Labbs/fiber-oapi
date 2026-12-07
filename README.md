@@ -312,6 +312,33 @@ The spec documents the rules of each field, on body fields and on path, query an
 
 A rule with no equivalent (`required_if`, custom validators…) is left out: the spec is then more permissive than the validator, never stricter. A JSON request body that holds `null` is refused with a 400, like any other value of the wrong type: as the whole body, a field, an item of a list or a value of a map. To leave a field out, do not send it. Free-form content (`any`, `json.RawMessage`) and keys the input does not declare may hold `null`. The fields of a request are therefore never `nullable` in the spec. In a type that responses use too, only pointers without `omitempty` are, unless they are `required` or point to a struct (documented by `$ref`). The request body is `required` only when one of its fields is `required`: an absent body otherwise binds as an empty one. A route whose path, query or header parameter is not a string documents the 400 of a value of the wrong type.
 
+### Rules the tags cannot say (`SchemaCustomizer`)
+
+A rule that ties fields together (`scope: "workspaces"` needs at least one item in `access_list`) has no validate tag the spec can translate. A type that implements `SchemaCustomizer` receives the schema generated for it and returns the one to use, in `components.schemas` or inline. The method is called on the zero value, with a value or a pointer receiver; returning `nil` keeps the generated schema.
+
+```go
+type CreateTokenInput struct {
+    Scope      string   `json:"scope,omitempty" validate:"omitempty,oneof=all workspaces"`
+    AccessList []Access `json:"access_list" validate:"dive"`
+}
+
+func (CreateTokenInput) OpenAPISchema(schema map[string]any) map[string]any {
+    schema["oneOf"] = []any{
+        map[string]any{
+            "properties": map[string]any{"scope": map[string]any{"enum": []any{"workspaces"}}, "access_list": map[string]any{"minItems": 1}},
+            "required":   []any{"scope", "access_list"},
+        },
+        map[string]any{
+            "properties": map[string]any{"scope": map[string]any{"enum": []any{"all"}}, "access_list": map[string]any{"maxItems": 0}},
+            "required":   []any{"scope"},
+        },
+    }
+    return schema
+}
+```
+
+The library never checks a request against the spec: check the same rule at runtime too (validator, handler), or the spec says more than the API enforces.
+
 `RegisterPattern` adds a rule of your own, checked at runtime and documented as a `pattern`. Call it before registering the routes:
 
 ```go
